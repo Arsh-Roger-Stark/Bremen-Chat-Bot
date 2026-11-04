@@ -22,7 +22,9 @@ class CrimeAgent:
     @staticmethod
     def _extract_district(question: str, known_districts: list[str]) -> str | None:
         q = question.lower()
-        matches = [d for d in known_districts if d and d.lower() in q]
+        # Whole words only, so "mostly" does not match the district "Ost".
+        matches = [d for d in known_districts
+                   if d and re.search(r"(?<!\w)" + re.escape(d.lower()) + r"(?!\w)", q)]
         return max(matches, key=len) if matches else None
 
     @staticmethod
@@ -121,16 +123,18 @@ class CrimeAgent:
                     f"Change: {result['change_reports']:+d} reports ({change_text}).\n\n" + result.get("note", ""))
         if tool_name == "elderly_mentions":
             if not result["reports"]: return "No candidate reports matched the elderly-person text patterns. This does not prove that no such incidents exist; wording may differ."
-            lines = [f"Found {result['candidate_count']} candidate report(s). These are text matches, not confirmed elderly victims:"]
-            for i, r in enumerate(result["reports"], 1):
-                lines.append(f"\n{i}. {r['title']} — {r['date_posted']}; {r['district'] or 'district unavailable'}\n   {r['excerpt']}\n   Source: {r['url'] or 'URL unavailable'}")
-            lines.append("\nCandidate reports grouped by heuristic category (not confirmed victim classifications):")
-            for row in result.get("candidate_category_counts", []):
-                lines.append(f"- {row['category']}: {row['reports']}")
-            lines.append("Candidate reports by district:")
-            for row in result.get("candidate_district_counts", []):
-                lines.append(f"- {row['district']}: {row['reports']}")
-            lines.append(result["caveat"])
+            skip = {"Multiple / mixed categories", "Other / unclassified"}
+            cats = [c for c in result.get("candidate_category_counts", []) if c["category"] not in skip]
+            dists = result.get("candidate_district_counts", [])
+            lines = [f"**{result['candidate_count']}** reports mention an older person (65+ or words like 'elderly')."]
+            if cats:
+                lines.append(f"- Most common crime type: **{cats[0]['category']}** ({cats[0]['reports']} reports)")
+            if dists:
+                lines.append(f"- District with most: **{dists[0]['district']}** ({dists[0]['reports']} reports)")
+            lines.append("\nExamples:")
+            for r in result["reports"][:3]:
+                lines.append(f"- [{r['title']}]({r['url']}) — {r['date_posted']}, {r['district'] or 'no district'}")
+            lines.append("\n_Text matches only — the older person may not be the victim._")
             return "\n".join(lines)
         return json.dumps(result, ensure_ascii=False, indent=2, default=str)
 

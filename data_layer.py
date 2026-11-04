@@ -54,6 +54,8 @@ class CrimeData:
         df["date_posted"] = pd.to_datetime(df["date_posted"], errors="coerce")
         for c in TEXT_COLUMNS + ["district", "url"]:
             df[c] = df[c].fillna("").astype(str).str.strip()
+            # The source stores missing values as the text "None" or "null".
+            df.loc[df[c].str.lower().isin(["none", "null", "nan"]), c] = ""
         df["_search_text"] = (df["title_en"] + " " + df["description_en"]).str.lower()
         df["_category"] = df["_search_text"].map(self._classify)
         self.df = df
@@ -91,7 +93,7 @@ class CrimeData:
         df = self.load()
         out = df
         if district:
-            out = out[out["district"].str.contains(re.escape(district), case=False, na=False)]
+            out = out[out["district"].str.lower() == district.lower()]
         if category:
             out = out[out["_category"].str.contains(re.escape(category), case=False, na=False)]
         if start_date:
@@ -179,8 +181,11 @@ class CrimeData:
     def elderly_mentions(self, district: str | None = None, limit: int = 12) -> dict[str, Any]:
         df = self._filtered(district=district)
         # Candidate detection only; it does not prove the older person is a victim.
-        pattern = r"\b(?:elderly|older (?:man|woman|person|people|resident|victim)|senior citizen|aged \d{2,3}|\d{2,3}-year-old|pensioner)\b"
-        mask = df["_search_text"].str.contains(pattern, regex=True, case=False, na=False)
+        # Words for older people, or a stated age of 65 or more.
+        words = r"\b(?:elderly|older (?:man|woman|person|people|resident|victim|lady|gentleman)|senior citizens?|seniors|pensioners?)\b"
+        ages = r"\b(?:6[5-9]|[7-9]\d|1[01]\d)(?:-year-old|\s*years old)\b|\baged (?:6[5-9]|[7-9]\d|1[01]\d)\b"
+        mask = (df["_search_text"].str.contains(words, regex=True, na=False)
+                | df["_search_text"].str.contains(ages, regex=True, na=False))
         candidates = df[mask].copy()
         category_counts = candidates["_category"].value_counts().head(10)
         district_counts = candidates[candidates["district"].ne("")].groupby("district").size().sort_values(ascending=False).head(10)
