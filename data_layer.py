@@ -11,17 +11,41 @@ REQUIRED_COLUMNS = ["date_posted", "title_en", "description_en", "district", "ur
 TEXT_COLUMNS = ["title_en", "description_en"]
 
 # Transparent MVP taxonomy. These are heuristic categories, not source-provided labels.
+# Each report gets ONE category: the one with the most keyword hits
+# (title hits count 3x). Ties go to the category listed first.
 CATEGORY_RULES = {
-    "Theft / burglary": ["theft", "stolen", "steal", "burglary", "shoplifting", "robbery", "break-in", "break in", "bike theft", "bicycle theft"],
-    "Fraud / scams": ["fraud", "scam", "fake police", "bogus", "phishing", "trick", "deception", "fraudster"],
-    "Assault / violence": ["assault", "attack", "attacked", "injured", "violence", "fight", "stab", "threatened", "physical altercation"],
-    "Vandalism / property damage": ["vandalism", "vandal", "graffiti", "property damage", "damaged", "paint vandalism", "smashed"],
-    "Traffic / road incidents": ["traffic", "road accident", "collision", "crash", "hit-and-run", "hit and run", "drunk driving", "driver", "cyclist", "pedestrian"],
-    "Fire / arson": ["arson", "fire", "incendiary", "set fire", "burning", "fire damage"],
-    "Drugs": ["drug", "narcotic", "cocaine", "cannabis", "marijuana", "dealer", "drug trafficking"],
-    "Weapons": ["weapon", "firearm", "gun", "knife", "ammunition"],
-    "Missing / wanted person": ["missing person", "missing", "wanted", "search warrant", "manhunt"],
+    "Robbery": ["robbery", "robberies", "robbed", "robber", "robbers", "mugged", "mugging", "snatched", "snatch", "hold-up"],
+    "Fraud / scams": ["fraud", "fraudster", "fraudsters", "scam", "scams", "scammer", "scammers", "con artist", "con artists",
+                      "bogus", "fake police", "phishing", "shock call", "trick", "deception"],
+    "Theft / burglary": ["theft", "thefts", "thief", "thieves", "stolen", "steal", "stealing", "burglary", "burglaries", "burglar",
+                         "burglars", "shoplifting", "shoplifter", "break-in", "broke into", "pickpocket", "pickpockets"],
+    "Assault / violence": ["assault", "assaulted", "attack", "attacked", "attacks", "violence", "violent", "fight", "brawl",
+                           "stab", "stabbed", "stabbing", "beaten", "punched", "kicked", "homicide", "murder", "killed",
+                           "threatened", "insulted", "ambushed", "altercation", "pepper spray"],
+    "Weapons": ["weapon", "weapons", "firearm", "firearms", "gun", "pistol", "shots", "shooting", "shot", "ammunition", "knife"],
+    "Drugs": ["drug", "drugs", "narcotics", "cocaine", "cannabis", "marijuana", "heroin", "dealer", "dealers"],
+    "Fire / arson": ["arson", "fire", "fires", "blaze", "set fire", "set on fire", "incendiary", "burning", "burned"],
+    "Vandalism / property damage": ["vandalism", "vandal", "vandals", "graffiti", "property damage", "damaged", "smashed", "smash"],
+    "Traffic / road incidents": ["traffic accident", "accident", "collision", "crash", "hit-and-run", "hit and run", "drunk driving",
+                                 "drunk driver", "speeding", "traffic", "autobahn", "pedestrian", "cyclist", "pedelec", "e-scooter"],
+    "Missing / wanted person": ["missing", "missing person", "wanted", "manhunt", "public search", "arrest warrant"],
 }
+_CATEGORY_PATTERNS = {
+    cat: re.compile(r"(?<!\w)(?:" + "|".join(re.escape(k) for k in kws) + r")(?!\w)")
+    for cat, kws in CATEGORY_RULES.items()
+}
+
+def best_category(title: str, description: str = "") -> str | None:
+    """Return the single best-matching category, or None if nothing matches."""
+    # "fire brigade" appears in many non-fire reports (rescues, accidents).
+    noise = re.compile(r"fire (?:brigade|department|service|fighters?)|firefighters?")
+    title, description = noise.sub(" ", title.lower()), noise.sub(" ", description.lower())
+    best, best_score = None, 0
+    for cat, pat in _CATEGORY_PATTERNS.items():
+        score = 3 * len(pat.findall(title)) + len(pat.findall(description))
+        if score > best_score:
+            best, best_score = cat, score
+    return best
 
 class DataUnavailableError(RuntimeError):
     pass
@@ -57,21 +81,10 @@ class CrimeData:
             # The source stores missing values as the text "None" or "null".
             df.loc[df[c].str.lower().isin(["none", "null", "nan"]), c] = ""
         df["_search_text"] = (df["title_en"] + " " + df["description_en"]).str.lower()
-        df["_category"] = df["_search_text"].map(self._classify)
+        df["_category"] = [best_category(t, d) or "Other / unclassified"
+                           for t, d in zip(df["title_en"], df["description_en"])]
         self.df = df
         return df
-
-    @staticmethod
-    def _classify(text: str) -> str:
-        matches = []
-        for category, keywords in CATEGORY_RULES.items():
-            if any(re.search(r"(?<!\w)" + re.escape(k) + r"(?!\w)", text) for k in keywords):
-                matches.append(category)
-        if len(matches) == 1:
-            return matches[0]
-        if len(matches) > 1:
-            return "Multiple / mixed categories"
-        return "Other / unclassified"
 
     def profile(self) -> dict[str, Any]:
         df = self.load()
@@ -95,7 +108,7 @@ class CrimeData:
         if district:
             out = out[out["district"].str.lower() == district.lower()]
         if category:
-            out = out[out["_category"].str.contains(re.escape(category), case=False, na=False)]
+            out = out[out["_category"] == category]
         if start_date:
             out = out[out["date_posted"] >= pd.Timestamp(start_date)]
         if end_date:

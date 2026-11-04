@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json, os, re
 from typing import Any
-from data_layer import CrimeData
+from data_layer import CrimeData, best_category
 
 SYSTEM_RULES = """You are the Bremen Crime Dataset Assistant. Use ONLY the tool results supplied from the user's local Bremen police-report dataset. Never use outside knowledge, web search, assumptions, or invented statistics. If the tools do not contain enough evidence, say so. Distinguish publication date from incident date. Crime categories are heuristic labels, not verified source labels. Elderly-person matches are candidates requiring contextual verification. Explain that a count is a count of reports, not necessarily all crimes or a crime rate. Cite source URLs from tool output for report-level claims."""
 
@@ -29,20 +29,8 @@ class CrimeAgent:
 
     @staticmethod
     def _extract_category(question: str) -> str | None:
-        q = question.lower()
-        aliases = {
-            "Theft / burglary": ["theft", "stolen", "burglary", "robbery", "shoplifting"],
-            "Fraud / scams": ["fraud", "scam", "fraudster", "bogus"],
-            "Assault / violence": ["assault", "violence", "attack", "attacked"],
-            "Vandalism / property damage": ["vandalism", "vandal", "graffiti"],
-            "Traffic / road incidents": ["traffic", "road accident", "collision", "crash"],
-            "Fire / arson": ["arson", "fire", "incendiary"],
-            "Drugs": ["drug", "cocaine", "cannabis"],
-            "Weapons": ["weapon", "firearm", "gun", "knife"],
-        }
-        for category, words in aliases.items():
-            if any(w in q for w in words): return category
-        return None
+        # Same keyword rules as the reports, so "firearm" means Weapons, not Fire.
+        return best_category(question)
 
     def _plan(self, question: str) -> tuple[str, dict[str, Any]]:
         """Safe intent router: all execution is restricted to approved local-data tools."""
