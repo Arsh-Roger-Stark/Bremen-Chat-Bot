@@ -195,14 +195,40 @@ class CrimeData:
         df = self._filtered(district=district, category=category, start_date=start_date, end_date=end_date)
         df = df.dropna(subset=["date_posted"])
         freq = "W" if interval == "week" else "MS"
+        seasonal, spikes, partial = [], [], []
         if df.empty:
             results = []
         else:
-            grouped = df.set_index("date_posted").resample(freq).size().tail(limit)
+            all_counts = df.set_index("date_posted").resample(freq).size()
+            grouped = all_counts.tail(limit)
             results = [{"period": idx.strftime("%Y-%m-%d"), "reports": int(val)} for idx, val in grouped.items()]
+            # Seasonal pattern: average reports per calendar month, using full months only.
+            # Use the citywide series to find where data coverage is complete
+            # (it has a gap until mid-2020, and the last month is partial).
+            city = self._filtered(start_date=start_date, end_date=end_date).dropna(subset=["date_posted"])
+            city_m = city.set_index("date_posted").resample("MS").size()
+            ok = city_m[city_m >= 0.5 * city_m.median()].index
+            start, end = ok.min(), ok.max()
+            partial = [idx.strftime("%Y-%m") for idx in city_m.index if idx > end]
+            monthly = df.set_index("date_posted").resample("MS").size().reindex(
+                pd.date_range(start, end, freq="MS"), fill_value=0)
+            full = monthly
+            last_day = end + pd.offsets.MonthEnd(0)
+            results = [r for r in results if pd.Timestamp(r["period"]) <= last_day] or results
+            if len(full) >= 12 and full.mean() >= 3:  # too few reports → no reliable pattern
+                avg = full.groupby(full.index.month).mean()
+                seasonal = [{"month": pd.Timestamp(2000, m, 1).strftime("%B"), "avg_reports": round(float(v), 1)}
+                            for m, v in avg.sort_values(ascending=False).items()]
+            # Spike months: more than 2 standard deviations above the mean.
+            if len(full) >= 6 and full.std() > 0 and full.mean() >= 3:
+                z = (full - full.mean()) / full.std()
+                spikes = [{"period": idx.strftime("%Y-%m"), "reports": int(full[idx])} for idx in z[z > 2].index]
         return {"tool": "trend", "district_filter": district, "category_filter": category,
                 "interval": interval, "start_date": start_date, "end_date": end_date,
-                "results": results, "date_semantics": "Publication-date trend only; not incident-date trend."}
+                "results": results, "seasonal_ranking": seasonal, "spike_months": spikes,
+                "incomplete_months": partial,
+                "coverage": f"{start:%Y-%m} to {end:%Y-%m}" if not df.empty else None,
+                "date_semantics": "Publication-date trend only; not incident-date trend."}
 
     def elderly_mentions(self, district: str | None = None, limit: int = 12) -> dict[str, Any]:
         df = self._filtered(district=district)

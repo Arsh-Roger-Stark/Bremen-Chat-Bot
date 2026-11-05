@@ -76,29 +76,42 @@ class CrimeAgent:
         if tool_name in ("count_by_district", "category_distribution"):
             rows = result.get("results", [])
             if not rows: return "No matching records were found for those filters in the dataset."
-            lines = [f"Matched reports: {result.get('matched_reports', result.get('total_reports', 0))}. Results are based only on the local dataset."]
-            for r in rows:
-                if "district" in r: lines.append(f"- {r['district']}: {r['reports']} reports")
-                else: lines.append(f"- {r['category']}: {r['reports']} reports ({r['share_percent']}%)")
-            if "date_semantics" in result: lines.append(result["date_semantics"])
-            if "category_method" in result: lines.append(result["category_method"])
+            what = result.get("category_filter") or result.get("district_filter") or "all"
+            show = rows[:5] if tool_name == "count_by_district" else rows  # all crime types; top 5 districts
+            lines = [f"**{result.get('matched_reports', result.get('total_reports', 0))}** reports ({what.lower()}):\n"]
+            for r in show:
+                if "district" in r: lines.append(f"- {r['district']}: {r['reports']}")
+                else: lines.append(f"- {r['category']}: {r['reports']} ({r['share_percent']}%)")
             return "\n".join(lines)
         if tool_name == "trend":
             rows = result.get("results", [])
             if not rows: return "No dated records matched those filters."
-            lines = ["Report counts by publication period (not necessarily incident date):"]
-            lines.extend([f"- {r['period']}: {r['reports']} reports" for r in rows])
+            lines = []
+            seasonal = result.get("seasonal_ranking", [])
+            if seasonal:
+                hi, lo = seasonal[:3], seasonal[-1]
+                lines.append("**Seasonal pattern** (average reports per month):")
+                lines.append(f"- Busiest: {', '.join(f'{s['month']} ({s['avg_reports']})' for s in hi)}")
+                lines.append(f"- Quietest: {lo['month']} ({lo['avg_reports']})")
+                spikes = result.get("spike_months", [])
+                lines.append("\n**Spike months:** " + (", ".join(f"{s['period']} ({s['reports']})" for s in spikes) if spikes else "none stand out."))
+            else:
+                lines.append("_Too few reports for a reliable seasonal pattern._")
+            weekly = result.get("interval") == "week"
+            lines.append("\n**Last 6 weeks:**" if weekly else "\n**Last 6 months:**")
+            lines.extend([f"- {r['period'] if weekly else r['period'][:7]}: {r['reports']}" for r in rows[-6:]])
+            if result.get("coverage"):
+                lines.append(f"\n_Based on {result['coverage']} (full months only)._")
             return "\n".join(lines)
         if tool_name == "district_by_category":
-            lines = [f"Category/district comparison across {result.get('total_reports', 0):,} dataset reports.",
-                     "Top district(s) for each heuristic category:"]
+            lines = ["**Top district for each crime type:**\n"]
             for row in result.get("leaders", []):
-                leaders = ", ".join(f"{x['district']} ({x['reports']})" for x in row.get("top_districts", []))
-                lines.append(f"- {row['category']}: {leaders or 'no district recorded'}")
-            lines.append("Citywide category composition:")
-            for row in result.get("composition", []):
-                lines.append(f"- {row['category']}: {row['reports']} reports ({row['share_percent']}%)")
-            lines.append(result.get("category_method", "Category labels are heuristic, not source-provided."))
+                if row["category"] == "Other / unclassified": continue
+                leaders = " and ".join(f"{x['district']}" for x in row.get("top_districts", []))
+                n = row["top_districts"][0]["reports"] if row.get("top_districts") else 0
+                lines.append(f"- {row['category']}: **{leaders}** ({n})")
+            top3 = [r for r in result.get("composition", []) if r["category"] != "Other / unclassified"][:3]
+            lines.append("\n**Citywide, most common:** " + ", ".join(f"{r['category']} ({r['share_percent']}%)" for r in top3))
             return "\n".join(lines)
         if tool_name == "spike_analysis":
             if not result.get("results") and not result.get("latest_period"):
