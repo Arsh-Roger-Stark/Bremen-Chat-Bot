@@ -283,6 +283,85 @@ class CrimeData:
                 "change_reports": delta, "change_percent": pct,
                 "note": "This is a simple comparison of the latest two observed publication periods, not a validated anomaly detector. It does not establish causation or a holiday effect."}
 
+    @staticmethod
+    def _holiday_days(years) -> dict[pd.Timestamp, str]:
+        """Bremen public holidays + Christmas/New Year period, with 2 extra days
+        because reports are usually published a day or two after the incident."""
+        from dateutil.easter import easter
+        days = {}
+        def add(start, n, name):
+            for i in range(n + 2):  # +2 days publication lag
+                days.setdefault(pd.Timestamp(start) + pd.Timedelta(days=i), name)
+        for y in years:
+            e = pd.Timestamp(easter(y))
+            add(e - pd.Timedelta(days=2), 4, "Easter")
+            add(f"{y}-05-01", 1, "May Day")
+            add(e + pd.Timedelta(days=39), 1, "Ascension Day")
+            add(e + pd.Timedelta(days=50), 1, "Whit Monday")
+            add(f"{y}-10-03", 1, "German Unity Day")
+            add(f"{y}-10-31", 1, "Reformation Day")
+            add(f"{y}-12-24", 8, "Christmas / New Year")  # Dec 24 – Dec 31 (+ Jan 1–2 via lag)
+        return days
+
+    def holiday_spikes(self, district: str | None = None, category: str | None = None) -> dict[str, Any]:
+        """(1) Are holiday days busier than normal days, per crime type?
+        (2) Which district + crime type had unusually busy single weeks, and what was in them?"""
+        df = self._filtered(district=district, category=category).dropna(subset=["date_posted"])
+        # Only use the period with full data coverage (see trend()).
+        city = self.load().dropna(subset=["date_posted"])
+        m = city.set_index("date_posted").resample("MS").size()
+        ok = m[m >= 0.5 * m.median()].index
+        start, end = ok.min(), ok.max() + pd.offsets.MonthEnd(0)
+        df = df[(df["date_posted"] >= start) & (df["date_posted"] <= end)]
+        if df.empty:
+            return {"tool": "holiday_spikes", "holiday_effect": [], "spike_weeks": [], "note": "No dated records match the filters."}
+
+        all_days = pd.date_range(start, end, freq="D")
+        hol = self._holiday_days(range(start.year, end.year + 1))
+        is_hol = all_days.isin(list(hol.keys()))
+        n_hol, n_norm = int(is_hol.sum()), int((~is_hol).sum())
+        day = df["date_posted"].dt.normalize()
+        df = df.assign(_holiday=day.isin(list(hol.keys())))
+
+        # (1) Holiday vs normal days: reports per day, per crime type.
+        effect = []
+        for cat, g in df.groupby("_category"):
+            h, n = int(g["_holiday"].sum()), int((~g["_holiday"]).sum())
+            if h < 5:  # too few holiday reports to compare
+                continue
+            hr, nr = h / n_hol, n / n_norm
+            effect.append({"category": str(cat), "holiday_reports": h, "holiday_per_day": round(hr, 2),
+                           "normal_per_day": round(nr, 2), "ratio": round(hr / nr, 2) if nr else None})
+        effect.sort(key=lambda x: x["ratio"] or 0, reverse=True)
+        total_ratio = round((df["_holiday"].sum() / n_hol) / ((~df["_holiday"]).sum() / n_norm), 2)
+
+        # (2) Spike weeks: district + crime type weeks far above their own average.
+        valid = df[df["district"].ne("") & df["_category"].ne("Other / unclassified")]
+        n_weeks = max(1, len(pd.date_range(start, end, freq="W-SUN")))
+        weekly = valid.groupby(["district", "_category", pd.Grouper(key="date_posted", freq="W-SUN")]).size()
+        spikes = []
+        for (dist, cat, week), cnt in weekly.items():
+            avg = weekly.loc[(dist, cat)].sum() / n_weeks
+            if cnt >= 3 and cnt >= 5 * avg:
+                wk_start = week - pd.Timedelta(days=6)
+                rows = valid[(valid["district"] == dist) & (valid["_category"] == cat) &
+                             (valid["date_posted"] >= wk_start) & (valid["date_posted"] <= week)]
+                hol_names = sorted({hol[d] for d in pd.date_range(wk_start, week) if d in hol})
+                spikes.append({"week_of": wk_start.strftime("%Y-%m-%d"), "district": str(dist), "category": str(cat),
+                               "reports": int(cnt), "usual_per_week": round(float(avg), 2),
+                               "times_usual": round(float(cnt / avg), 1),
+                               "holiday": ", ".join(hol_names) or None,
+                               "examples": [{"title": r.title_en, "url": r.url} for r in rows.head(3).itertuples()]})
+        spikes.sort(key=lambda x: (x["reports"], x["times_usual"]), reverse=True)
+        return {"tool": "holiday_spikes", "district_filter": district, "category_filter": category,
+                "coverage": f"{start:%Y-%m} to {end:%Y-%m}", "holiday_days": n_hol,
+                "overall_holiday_ratio": total_ratio, "holiday_effect": effect,
+                "spike_weeks": spikes[:5], "spike_weeks_total": len(spikes),
+                "spike_weeks_on_holidays": sum(1 for s in spikes if s["holiday"]),
+                "note": "Holiday days include 2 extra days for publication lag. Spike weeks are weeks with at least "
+                        "3 reports and at least 5x that district's usual weekly level for that crime type. "
+                        "Example reports show what was in the week; they suggest, but do not prove, a cause."}
+
     def execute(self, tool_name: str, args: dict[str, Any]) -> dict[str, Any]:
         """Allowlisted tool dispatcher: no arbitrary code, SQL, or external retrieval."""
         allowed = {
@@ -294,6 +373,7 @@ class CrimeData:
             "trend": lambda: self.trend(**args),
             "elderly_mentions": lambda: self.elderly_mentions(**args),
             "spike_analysis": lambda: self.spike_analysis(**args),
+            "holiday_spikes": lambda: self.holiday_spikes(**args),
         }
         if tool_name not in allowed:
             return {"error": "This tool is not available. I can only use the approved local-dataset tools."}

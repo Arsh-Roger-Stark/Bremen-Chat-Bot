@@ -44,9 +44,12 @@ class CrimeAgent:
             return "profile", {}
         if any(w in q for w in ["elderly", "older people", "senior citizen", "old people", "pensioner"]):
             return "elderly_mentions", {"district": district, "limit": 12}
-        if any(w in q for w in ["spike", "spikes", "anomal", "holiday", "holidays", "short-term", "short term"]):
-            interval = "week" if any(w in q for w in ["week", "weekly", "short-term", "short term", "holiday", "holidays"]) else "month"
+        if any(w in q for w in ["last week", "latest week", "this week", "last month", "latest month"]):
+            interval = "month" if "month" in q else "week"
             return "spike_analysis", {"district": district, "category": category, "interval": interval}
+        if any(w in q for w in ["spike", "spikes", "anomal", "holiday", "holidays", "christmas", "easter",
+                                "new year", "short-term", "short term", "unusual", "outlier"]):
+            return "holiday_spikes", {"district": district, "category": category}
         if any(w in q for w in ["trend", "over time", "season", "monthly", "weekly", "increase", "rising", "change", "frequency"]):
             interval = "week" if any(w in q for w in ["week", "weekly", "short-term", "short term"]) else "month"
             return "trend", {"district": district, "category": category, "interval": interval}
@@ -112,6 +115,29 @@ class CrimeAgent:
                 lines.append(f"- {row['category']}: **{leaders}** ({n})")
             top3 = [r for r in result.get("composition", []) if r["category"] != "Other / unclassified"][:3]
             lines.append("\n**Citywide, most common:** " + ", ".join(f"{r['category']} ({r['share_percent']}%)" for r in top3))
+            return "\n".join(lines)
+        if tool_name == "holiday_spikes":
+            if not result.get("holiday_effect") and not result.get("spike_weeks"):
+                return result.get("note", "Not enough data.")
+            r = result["overall_holiday_ratio"]
+            word = "more reports than" if r > 1.1 else ("fewer reports than" if r < 0.9 else "about as many reports as")
+            lines = [f"**Holidays:** {word} normal days ({r}× the normal daily level)."]
+            up = [e for e in result["holiday_effect"] if e["ratio"] and e["ratio"] >= 1.2]
+            if up:
+                lines.append("- Higher on holidays: " + ", ".join(f"{e['category']} ({e['ratio']}×)" for e in up[:3]))
+            else:
+                lines.append("- No crime type rises clearly on holidays.")
+            if r < 0.9:
+                lines.append("- Likely reason: fewer press releases on holidays, not less crime.")
+            n = result['spike_weeks_total']
+            lines.append(f"\n**Short spikes by district** ({n} unusual week{'s' if n != 1 else ''}, "
+                         f"{result['spike_weeks_on_holidays']} on holidays). Biggest:")
+            for s in result["spike_weeks"][:3]:
+                hol = f", {s['holiday']}" if s["holiday"] else ""
+                ex = s["examples"][0] if s["examples"] else None
+                lines.append(f"- {s['district']}, {s['category']}: **{s['reports']}** reports, week of {s['week_of']}{hol} "
+                             f"(usual {s['usual_per_week']}/week)" + (f" — e.g. [{ex['title']}]({ex['url']})" if ex else ""))
+            lines.append("\n_Example reports hint at what drove a spike; they don't prove a cause._")
             return "\n".join(lines)
         if tool_name == "spike_analysis":
             if not result.get("results") and not result.get("latest_period"):
