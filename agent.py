@@ -111,15 +111,17 @@ class CrimeAgent:
                     f"Change: {result['change_reports']:+d} reports ({change_text}).\n\n" + result.get("note", ""))
         if tool_name == "elderly_mentions":
             if not result["reports"]: return "No candidate reports matched the elderly-person text patterns. This does not prove that no such incidents exist; wording may differ."
-            skip = {"Multiple / mixed categories", "Other / unclassified"}
-            cats = [c for c in result.get("candidate_category_counts", []) if c["category"] not in skip]
-            dists = result.get("candidate_district_counts", [])
+            cats = [c for c in result.get("candidate_category_counts", []) if c["category"] != "Other / unclassified"]
+            top_d = result.get("top_type_districts", [])
             lines = [f"**{result['candidate_count']}** reports mention an older person (65+ or words like 'elderly')."]
             if cats:
                 lines.append(f"- Most common crime type: **{cats[0]['category']}** ({cats[0]['reports']} reports)")
-            if dists:
-                lines.append(f"- District with most: **{dists[0]['district']}** ({dists[0]['reports']} reports)")
-            lines.append("\nExamples:")
+            if top_d:
+                tied = [d["district"] for d in top_d if d["reports"] == top_d[0]["reports"]]
+                lines.append(f"- Top district for {result['top_type'].lower()}: **{' and '.join(tied)}** ({top_d[0]['reports']} reports each)"
+                             if len(tied) > 1 else
+                             f"- Top district for {result['top_type'].lower()}: **{tied[0]}** ({top_d[0]['reports']} reports)")
+            lines.append(f"\nExamples ({result['top_type'].lower() if result.get('top_type') else 'all'}):")
             for r in result["reports"][:3]:
                 lines.append(f"- [{r['title']}]({r['url']}) — {r['date_posted']}, {r['district'] or 'no district'}")
             lines.append("\n_Text matches only — the older person may not be the victim._")

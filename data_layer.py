@@ -202,11 +202,23 @@ class CrimeData:
         candidates = df[mask].copy()
         category_counts = candidates["_category"].value_counts().head(10)
         district_counts = candidates[candidates["district"].ne("")].groupby("district").size().sort_values(ascending=False).head(10)
+        # Top district for the most common crime type (ignoring "Other").
+        typed = candidates[candidates["_category"] != "Other / unclassified"]
+        top_type, top_type_districts = None, []
+        if not typed.empty:
+            top_type = typed["_category"].value_counts().index[0]
+            sub = typed[(typed["_category"] == top_type) & typed["district"].ne("")]
+            top_type_districts = [{"district": str(k), "reports": int(v)}
+                                  for k, v in sub.groupby("district").size().sort_values(ascending=False).head(3).items()]
+            # Show examples of the top type first.
+            first = typed[typed["_category"] == top_type]
+            candidates = pd.concat([first, candidates.drop(first.index)])
         hits = candidates.head(limit)
         return {"tool": "elderly_mentions", "district_filter": district,
                 "candidate_count": int(mask.sum()),
                 "candidate_category_counts": [{"category": str(k), "reports": int(v)} for k, v in category_counts.items()],
                 "candidate_district_counts": [{"district": str(k), "reports": int(v)} for k, v in district_counts.items()],
+                "top_type": top_type, "top_type_districts": top_type_districts,
                 "reports": [self._report_row(row) for _, row in hits.iterrows()],
                 "caveat": "These are text-match candidates only, not confirmed elderly victims. Mentions may refer to victims, witnesses, suspects, or other people. Review the linked report context before making a claim."}
 
