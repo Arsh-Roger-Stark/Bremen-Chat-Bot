@@ -58,7 +58,7 @@ class CrimeAgent:
                 return "count_by_district", {"category": category, "limit": 20}
             return "category_distribution", {"district": district}
         # General factual requests are handled as local report search only.
-        return "search_reports", {"query": question, "district": district, "limit": 8}
+        return "search_reports", {"query": question, "district": district, "limit": 5}
 
     def _format_local(self, tool_name: str, result: dict[str, Any]) -> str:
         if "error" in result: return result["error"]
@@ -69,9 +69,9 @@ class CrimeAgent:
                     f"missing URLs: {result['missing_urls']}. {result['categories_note']}")
         if tool_name == "search_reports":
             if not result["reports"]: return "I couldn't find matching reports using the supplied title and description text. Try a different keyword or district. I cannot answer from outside this dataset."
-            lines = [f"Found {result['count']} matching report(s) in the dataset. Here are the strongest matches:"]
-            for i, r in enumerate(result["reports"], 1):
-                lines.append(f"\n{i}. **{r['title'] or 'Untitled report'}** — {r['date_posted'] or 'date unavailable'}; district: {r['district'] or 'not recorded'}; heuristic category: {r['category']}.\n   {r['excerpt']}\n   Source: {r['url'] or 'URL unavailable'}")
+            lines = [f"**{result['count']}** matching reports. Top {len(result['reports'])}:\n"]
+            for r in result["reports"]:
+                lines.append(f"- [{r['title'] or 'Untitled report'}]({r['url']}) — {r['date_posted'] or 'no date'}, {r['district'] or 'no district'}")
             return "\n".join(lines)
         if tool_name in ("count_by_district", "category_distribution"):
             rows = result.get("results", [])

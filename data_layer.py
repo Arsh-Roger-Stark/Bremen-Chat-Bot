@@ -118,13 +118,26 @@ class CrimeData:
     def search_reports(self, query: str, district: str | None = None, limit: int = 8) -> dict[str, Any]:
         """Lexical search over supplied English title and description only."""
         df = self._filtered(district=district)
-        terms = [t for t in re.findall(r"[a-zA-Z0-9'-]+", query.lower()) if len(t) > 2]
+        # Ignore question words like "show", "reports", "about".
+        stop = {"show", "find", "give", "list", "tell", "what", "which", "where", "when", "who", "how", "are", "were",
+                "was", "the", "and", "for", "with", "from", "about", "into", "any", "all", "some", "there", "this",
+                "that", "have", "has", "had", "did", "does", "can", "you", "please", "report", "reports", "incident",
+                "incidents", "case", "cases", "crime", "crimes", "police", "bremen", "mentioning", "involving", "recent"}
+        if district:
+            stop |= set(district.lower().split())
+        terms = [t for t in re.findall(r"[a-zäöüß0-9'-]+", query.lower()) if len(t) > 2 and t not in stop]
         if not terms:
             return {"tool": "search_reports", "query": query, "count": 0, "reports": []}
+        title = df["title_en"].str.lower()
         scores = pd.Series(0, index=df.index, dtype="int64")
         for term in terms:
-            scores += df["_search_text"].str.count(re.escape(term)).astype("int64")
-        hits = df.loc[scores[scores > 0].sort_values(ascending=False).head(limit).index].copy()
+            # Simple stem: "burglary" also finds "burglar", "burglars", "burglaries".
+            stem = re.sub(r"(?:ies|es|s|y)$", "", term) if len(term) > 4 else term
+            pat = r"\b" + re.escape(stem)
+            scores += 3 * title.str.count(pat).astype("int64") + df["_search_text"].str.count(pat).astype("int64")
+        ranked = pd.DataFrame({"score": scores, "date": df["date_posted"]})
+        ranked = ranked[ranked["score"] > 0].sort_values(["score", "date"], ascending=False)
+        hits = df.loc[ranked.head(limit).index]
         reports = [self._report_row(row, int(scores.loc[idx])) for idx, row in hits.iterrows()]
         return {"tool": "search_reports", "query": query, "count": int((scores > 0).sum()), "reports": reports}
 
