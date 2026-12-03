@@ -3,8 +3,8 @@
 Settings come from .env:
     GEMINI_API_KEY   your key from aistudio.google.com (never commit it)
     GEMINI_MODEL     chat model, default gemini-4-hydrogen
-    EMBEDDING_MODEL  embedding model for semantic search; leave empty until
-                     check_embeddings.py confirms which one matches the dataset
+    EMBEDDING_MODEL  embedding model for semantic search; default gemini-embedding-001 (matches the
+                     dataset's stored vectors); "off" switches semantic search off
 """
 from __future__ import annotations
 import json
@@ -54,8 +54,11 @@ class GeminiLLM:
         self.models = [m.strip() for m in listed.split(",") if m.strip()]
         self.model = self.models[0]
         self.exhausted: list[str] = []
-        self.embedding_model = (embedding_model if embedding_model is not None
-                                else os.getenv("EMBEDDING_MODEL", "")).strip() or None
+        # The dataset's stored vectors were made with gemini-embedding-001 (checked with check_embeddings.py,
+        # similarity 1.000), so that is the default. Set EMBEDDING_MODEL=off to use keyword search only.
+        if embedding_model is None:
+            embedding_model = os.getenv("EMBEDDING_MODEL", "").strip() or "gemini-embedding-001"
+        self.embedding_model = None if embedding_model.strip().lower() in ("", "off", "none") else embedding_model.strip()
         self.embedding_dim = int(os.getenv("EMBEDDING_DIM", "768"))
         self.max_retries = max_retries
         self.requests_made = 0
@@ -126,7 +129,7 @@ class GeminiLLM:
     def embed(self, text: str) -> list[float]:
         if not self.embedding_model:
             raise LLMUnavailable("EMBEDDING_MODEL is not set")
-        task = os.getenv("EMBEDDING_QUERY_TASK", "RETRIEVAL_QUERY").strip().upper()
+        task = os.getenv("EMBEDDING_QUERY_TASK", "NONE").strip().upper()  # stored vectors use no task type
         config = self.types.EmbedContentConfig(output_dimensionality=self.embedding_dim,
                                                task_type=None if task in ("", "NONE") else task)
         response = self._call(self.client.models.embed_content, model=self.embedding_model,

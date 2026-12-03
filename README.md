@@ -48,14 +48,11 @@ streamlit run app.py
 
 The app opens at http://localhost:8501.
 
-### Semantic search (one-time)
+### Semantic search
 
-```bash
-python check_embeddings.py     # finds which model made the dataset's embeddings
-```
-
-If it finds a match, copy the printed lines into `.env`. If not, run `python build_embeddings.py`
-to create our own vectors (resumable if the free quota runs out), then add the printed lines.
+Works out of the box: the dataset's stored 768-number vectors were made with `gemini-embedding-001`
+(verified with `python check_embeddings.py`, similarity 1.000), so questions are embedded with the same
+model. `build_embeddings.py` can create new vectors if the dataset ever changes.
 
 ## Tests
 
